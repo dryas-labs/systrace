@@ -69,6 +69,18 @@ Query cursors also bind their query arguments and backend generation; a restart 
 project change requires a new query. Library queries use a separate model so project
 declarations cannot shadow bundled-library results.
 
+Saved validation and project queries share one checked snapshot per session.
+Every read checks the current model roots, transitive references and file bytes.
+The reader reuses immutable decoded documents only when their names, scope and
+content match. A change invalidates the project's diagnostic and query cursors.
+
+Within the same project scope and connection generation, returning to the immediately
+preceding saved input can reuse its validation report. This still creates a new
+revision. A subsequent query obtains a fresh native handle before using that model.
+Closing the session releases both revisions. The adapter does not write a separate
+on-disk copy of analysis results. The language engine controls reuse of its own
+compatible records between processes.
+
 Element IDs and qualified names describe the owning backend's model. They are not
 promised to remain stable across edits, renaming, engine restarts or engine replacement.
 Fields such as `nativeKind` and raw diagnostic details retain provider-specific meaning.

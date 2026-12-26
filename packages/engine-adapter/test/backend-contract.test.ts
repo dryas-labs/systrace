@@ -239,6 +239,101 @@ describe("replaceable language backend (non-semantic contract tests)", () => {
     expect(result.checks.notProven).toEqual(["All language semantics"]);
   });
 
+  it("reuses validation on undo without reviving old revisions, cursors or diagnostics modified by callers", async () => {
+    const { root, session, backend } = await project();
+    const file = join(root, "model/main.sysml");
+    const original = "package Fixture { part def Example; }";
+    const first = await session.validate({ limit: 1 });
+    const cursor = (await session.findElement({ limit: 1 })).nextCursor!;
+    first.diagnostics[0]!.raw.diagnosticNumber = 0;
+    first.diagnostics[0]!.message = "caller changed this";
+    await writeFile(file, "package Fixture { part def Renamed; }");
+    backend.diagnostics = [];
+    const changed = await session.validate();
+    expect(changed.project.errors).toBe(0);
+    await writeFile(file, original);
+    const undo = await session.validate({ limit: 1 });
+    expect(backend.documents).toHaveLength(2);
+    expect(undo.project.errors).toBe(1);
+    expect(undo.content.projectRevision).toBe(3);
+    expect(undo.content.files[0]!.revision).toBe(3);
+    expect(undo.diagnostics[0]!.id).toBe("r3-d1");
+    expect(undo.diagnostics[0]!.message).not.toBe("caller changed this");
+    expect(undo.diagnostics[0]!.raw.diagnosticNumber).toBe(901);
+    await expect(session.validate({ cursor: first.nextCursor! })).rejects.toMatchObject({
+      code: "STALE_CURSOR",
+    });
+    await expect(session.findElement({ cursor })).rejects.toMatchObject({ code: "STALE_CURSOR" });
+    expect((await session.validate()).content.projectRevision).toBe(3);
+    expect(backend.documents).toHaveLength(2);
+    // A fresh engine response takes priority even if the restored text is identical.
+    const rebound = await session.findElement();
+    expect(rebound.validation?.errors).toBe(0);
+    await expect(session.validate({ cursor: undo.nextCursor! })).rejects.toMatchObject({
+      code: "STALE_CURSOR",
+    });
+    expect(backend.documents).toHaveLength(3);
+    expect(backend.calls.at(-1)!.model).not.toBe(backend.calls[0]!.model);
+    expect((await session.validate()).project.errors).toBe(0);
+  });
+
+  it("binds an undo to a fresh handle without changing its revision when results agree", async () => {
+    const { root, session, backend } = await project();
+    const file = join(root, "model/main.sysml");
+    await session.findElement();
+    await writeFile(file, "package Changed;");
+    await session.validate();
+    await writeFile(file, "package Fixture { part def Example; }");
+    const restored = await session.validate({ limit: 1 });
+    const query = await session.findElement();
+    expect(query.content.projectRevision).toBe(restored.content.projectRevision);
+    expect(backend.calls.at(-1)!.model).not.toBe(backend.calls[0]!.model);
+    await session.validate({ cursor: restored.nextCursor! });
+    await session.findElement();
+    expect(backend.documents).toHaveLength(3);
+  });
+
+  it("forgets undo results when the project scope changes even with identical source files", async () => {
+    const { root, session, backend } = await project();
+    await session.validate();
+    await mkdir(join(root, ".systrace"));
+    const config = join(root, ".systrace", "project.json");
+    await writeFile(config, JSON.stringify({ version: 1, modelRoots: ["model"] }));
+    await session.validate();
+    await rm(config);
+    await session.validate();
+    expect(backend.documents).toHaveLength(3);
+  });
+
+  it("does not reuse a previous revision across a reconnect or a second intervening revision", async () => {
+    const { root, session, backend } = await project();
+    const file = join(root, "model/main.sysml");
+    const original = "package Fixture { part def Example; }";
+    await session.validate();
+    for (const text of ["package B;", "package C;", original]) {
+      await writeFile(file, text);
+      await session.validate();
+    }
+    expect(backend.documents).toHaveLength(4);
+    backend.simulateReconnect();
+    await writeFile(file, "package C;");
+    await session.validate();
+    expect(backend.documents).toHaveLength(5);
+    await writeFile(file, original);
+    await session.validate();
+    expect(backend.documents).toHaveLength(6);
+  });
+
+  it("keeps a page result isolated from the cached answer", async () => {
+    const { session } = await project();
+    const first = await session.findElement({ limit: 1 });
+    first.limitations.push("unexpected");
+    const second = await session.findElement({ cursor: first.nextCursor! });
+    expect(second.status).toBe("answered");
+    expect(second.limitations).toEqual([]);
+    expect(second.items).toEqual([element("ProjectTwo")]);
+  });
+
   it("dispatches all three queries with opaque handles and preserves query limitations", async () => {
     const { session, backend } = await project();
     const find = {

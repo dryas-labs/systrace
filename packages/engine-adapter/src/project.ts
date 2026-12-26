@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { AdapterError } from "./errors.js";
 import {
   LANGUAGE_ENGINE_INTERFACE_VERSION,
@@ -51,6 +52,10 @@ interface Counts {
   errors: number;
   warnings: number;
 }
+
+function numbered(diagnostics: BackendDiagnostic[], revision: number): Diagnostic[] {
+  return diagnostics.map((d, i) => ({ ...d, id: `r${revision}-d${i + 1}` }));
+}
 export interface ValidationResult {
   status: "errors" | "incomplete";
   engine: { name: string; version: string };
@@ -71,8 +76,9 @@ export interface ValidationResult {
 interface Cache {
   snapshot: Snapshot;
   diagnostics: Diagnostic[];
+  totals: Counts;
   info: BackendInfo;
-  model: ModelHandle;
+  model: ModelHandle | null;
   evidence: ValidationEvidence;
   generation: number;
 }
@@ -93,7 +99,6 @@ export interface ModelQueryResult<T = QueryItem> {
 interface QueryPage {
   kind: QueryKind;
   filters: string;
-  snapshot: Snapshot | null;
   revision: number;
   generation: number;
   offset: number;
@@ -111,6 +116,7 @@ export class ProjectSession {
   private readonly sessionId = randomUUID();
   private revision = 0;
   private cache: Cache | undefined;
+  private undo: Cache | undefined;
   private versions = new Map<string, number>();
   private cursors = new Map<string, Cursor>();
   private queue: Promise<unknown> = Promise.resolve();
@@ -199,11 +205,7 @@ export class ProjectSession {
       throw new AdapterError("LIMIT_EXCEEDED", "The page limit must be an integer from 1 to 500.");
     const requestedPaths = [...new Set((input.paths ?? []).map(relativeName))].sort();
     const previous = this.cache;
-    const before = await readSnapshot(
-      this.options.projectRoot,
-      this.options.modelRoots ?? ["."],
-      signal,
-    );
+    const before = await this.readSaved(signal);
     let offset = 0,
       paths = requestedPaths;
     if (input.cursor) {
@@ -228,18 +230,12 @@ export class ProjectSession {
       offset = cursor.offset;
       paths = cursor.paths;
     }
-    await this.loadSnapshot(before, signal);
-    const cached = this.cache;
-    if (!cached)
-      throw new AdapterError(
-        "ENGINE_UNAVAILABLE",
-        "Validation did not produce a project snapshot.",
-      );
-    const scoped = cached.diagnostics.filter(
-      (d) =>
-        paths.length === 0 ||
-        paths.some((p) => p === "." || d.file === p || d.file.startsWith(p + "/")),
-    );
+    const cached = await this.loadSnapshot(before, signal);
+    const scoped = paths.length
+      ? cached.diagnostics.filter((d) =>
+          paths.some((p) => p === "." || d.file === p || d.file.startsWith(p + "/")),
+        )
+      : cached.diagnostics;
     const page = scoped.slice(offset, offset + limit);
     let nextCursor: string | null = null;
     if (offset + limit < scoped.length) {
@@ -247,49 +243,65 @@ export class ProjectSession {
       nextCursor = randomUUID();
       this.cursors.set(nextCursor, { revision: this.revision, offset: offset + limit, paths });
     }
-    const project = counts(cached.diagnostics);
+    const project = { ...cached.totals };
     return {
       status: project.errors ? "errors" : "incomplete",
       engine: { ...cached.info.engine },
-      library: cached.evidence.library,
-      completeness: cached.evidence.completeness,
-      checks: cached.evidence.checks,
+      ...structuredClone(cached.evidence),
       content: {
         sessionId: this.sessionId,
         projectRevision: this.revision,
-        ...(cached.snapshot.references?.length ? { references: cached.snapshot.references } : {}),
+        ...(cached.snapshot.references?.length
+          ? { references: structuredClone(cached.snapshot.references) }
+          : {}),
         files: cached.snapshot.documents.map((d) => ({
           file: d.name,
           revision: this.versions.get(d.name)!,
         })),
       },
       project,
-      scope: { ...counts(scoped), paths },
-      diagnostics: page,
+      scope: { ...(paths.length ? counts(scoped) : project), paths: [...paths] },
+      diagnostics: structuredClone(page),
       nextCursor,
     };
   }
 
-  private async loadSnapshot(before: Snapshot, signal?: AbortSignal): Promise<Cache> {
-    const previous = this.cache;
-    if (
-      !previous ||
-      !sameSnapshot(previous.snapshot, before) ||
-      !this.engine.connected ||
-      previous.generation !== this.engine.generation
-    ) {
+  private readSaved(signal?: AbortSignal, previous = this.cache?.snapshot): Promise<Snapshot> {
+    return readSnapshot(
+      this.options.projectRoot,
+      this.options.modelRoots ?? ["."],
+      signal,
+      false,
+      previous,
+    );
+  }
+
+  private async loadSnapshot(
+    before: Snapshot,
+    signal?: AbortSignal,
+    needModel = false,
+  ): Promise<Cache> {
+    const current = this.cache;
+    const live = current && this.engine.connected && current.generation === this.engine.generation;
+    const unchanged = live && sameSnapshot(current.snapshot, before);
+    if (unchanged && (!needModel || current.model)) return current;
+
+    // A single undo can reuse a verified report. A native model can have been
+    // evicted, so queries reacquire the handle lazily from the current backend.
+    let next: Cache;
+    if (live && !needModel && this.undo && sameSnapshot(this.undo.snapshot, before)) {
+      next = {
+        ...this.undo,
+        snapshot: before,
+        diagnostics: numbered(this.undo.diagnostics, this.revision + 1),
+      };
+    } else {
       const info = await this.requireCapability("validate", signal);
-      const documents = Object.freeze(
-        before.documents.map((document) => Object.freeze({ ...document })),
-      );
+      const documents = Object.freeze(before.documents);
       const validated = await this.engine.validate(documents, signal);
       if (!this.engine.connected || validated.model.generation !== this.engine.generation)
         throw new AdapterError("STALE_MODEL", "The engine changed while validating the project.");
-      const after = await readSnapshot(
-        this.options.projectRoot,
-        this.options.modelRoots ?? ["."],
-        signal,
-      );
+      const after = await this.readSaved(signal, before);
       if (!sameSnapshot(before, after))
         throw new AdapterError(
           "PROJECT_CHANGED",
@@ -300,31 +312,46 @@ export class ProjectSession {
           "STALE_MODEL",
           "The engine changed while the saved snapshot was being verified.",
         );
-      for (const doc of before.documents) {
-        if (previous?.snapshot.documents.find((d) => d.name === doc.name)?.content !== doc.content)
-          this.versions.set(doc.name, (this.versions.get(doc.name) ?? 0) + 1);
+      if (
+        unchanged &&
+        current.generation === validated.model.generation &&
+        isDeepStrictEqual(current.diagnostics, numbered(validated.diagnostics, this.revision)) &&
+        isDeepStrictEqual(current.evidence, validated.evidence)
+      ) {
+        current.model = validated.model;
+        return current;
       }
-      this.revision += 1;
-      this.cursors.clear();
-      this.cache = {
+      const diagnostics = numbered(validated.diagnostics, this.revision + 1);
+      next = {
         snapshot: before,
         info,
         model: validated.model,
         evidence: validated.evidence,
         generation: validated.model.generation,
-        diagnostics: validated.diagnostics.map((d, i) => ({
-          id: `r${this.revision}-d${i + 1}`,
-          file: d.file,
-          line: d.line,
-          column: d.column,
-          severity: d.severity,
-          category: d.category,
-          message: d.message,
-          raw: d.raw,
-        })),
+        diagnostics,
+        totals: counts(diagnostics),
       };
     }
-    return this.cache!;
+    const prior = new Map(current?.snapshot.documents.map((d) => [d.name, d.content]));
+    for (const doc of before.documents) {
+      if (prior.get(doc.name) !== doc.content)
+        this.versions.set(doc.name, (this.versions.get(doc.name) ?? 0) + 1);
+    }
+    this.undo =
+      live &&
+      !unchanged &&
+      current.generation === next.generation &&
+      current.snapshot.scopeKey === before.scopeKey
+        ? { ...current, model: null }
+        : undefined;
+    this.revision++;
+    this.cursors.clear();
+    for (const [token, page] of this.queryPages) {
+      if (page.kind !== "library_lookup" || page.generation !== next.generation)
+        this.queryPages.delete(token);
+    }
+    this.cache = next;
+    return next;
   }
 
   private query(
@@ -357,9 +384,7 @@ export class ProjectSession {
     delete filters.cursor;
     delete filters.limit;
     const fingerprint = JSON.stringify(filters);
-    const before = library
-      ? null
-      : await readSnapshot(this.options.projectRoot, this.options.modelRoots ?? ["."], signal);
+    const before = library ? null : await this.readSaved(signal);
     let page: QueryPage;
     if (cursor) {
       const stored = this.queryPages.get(cursor);
@@ -370,9 +395,9 @@ export class ProjectSession {
         stored.generation !== this.engine.generation ||
         (!library &&
           (!before ||
-            !stored.snapshot ||
+            !this.cache ||
             stored.revision !== this.revision ||
-            !sameSnapshot(before, stored.snapshot))) ||
+            !sameSnapshot(before, this.cache.snapshot))) ||
         (Object.keys(filters).length > 0 && fingerprint !== stored.filters)
       )
         throw new AdapterError(
@@ -388,7 +413,7 @@ export class ProjectSession {
           this.libraryCache = await this.engine.openLibrary(signal);
         model = this.libraryCache;
       } else {
-        model = (await this.loadSnapshot(before!, signal)).model;
+        model = (await this.loadSnapshot(before!, signal, true)).model!;
       }
       const answer: QueryAnswer<QueryItem> =
         kind === "find_element"
@@ -404,7 +429,6 @@ export class ProjectSession {
       page = {
         kind,
         filters: fingerprint,
-        snapshot: before,
         revision: this.revision,
         generation: this.engine.generation,
         offset: 0,
@@ -412,11 +436,7 @@ export class ProjectSession {
       };
     }
     if (!library) {
-      const after = await readSnapshot(
-        this.options.projectRoot,
-        this.options.modelRoots ?? ["."],
-        signal,
-      );
+      const after = await this.readSaved(signal, before!);
       if (!before || !sameSnapshot(before, after))
         throw new AdapterError(
           "PROJECT_CHANGED",
@@ -436,7 +456,7 @@ export class ProjectSession {
         "STALE_CURSOR",
         "The engine restarted while the query result was being read.",
       );
-    const diagnostics = !library && this.cache ? counts(this.cache.diagnostics) : null;
+    const diagnostics = !library && this.cache ? this.cache.totals : null;
     const result: ModelQueryResult = {
       status: page.answer.limitations.length ? "partial" : "answered",
       source: library ? "bundled-library" : "project",
@@ -445,10 +465,10 @@ export class ProjectSession {
       validation: diagnostics
         ? { ...diagnostics, status: diagnostics.errors ? "errors" : "incomplete" }
         : null,
-      items: page.answer.items.slice(page.offset, page.offset + limit),
+      items: structuredClone(page.answer.items.slice(page.offset, page.offset + limit)),
       total: page.answer.items.length,
       nextCursor,
-      limitations: page.answer.limitations,
+      limitations: [...page.answer.limitations],
     };
     if (Buffer.byteLength(JSON.stringify(result), "utf8") > 2 * 1024 * 1024)
       throw new AdapterError(
@@ -462,6 +482,7 @@ export class ProjectSession {
     this.closed = true;
     this.cursors.clear();
     this.cache = undefined;
+    this.undo = undefined;
     this.libraryCache = undefined;
     this.queryPages.clear();
     this.engine.close();
