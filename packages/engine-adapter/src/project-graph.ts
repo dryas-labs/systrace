@@ -196,18 +196,26 @@ export function referenceSummaries(graph: ProjectGraph): ReferenceSummary[] {
   }));
 }
 
-/** One saved scope for editor startup, validation and saved model queries. */
+/** Reread every saved source. Only identical documents from the same scope can reuse their decoded text. */
 export async function readProjectSnapshot(
   root: string,
   fallbackRoots: string[] = ["."],
   signal?: AbortSignal,
   allowEmpty = false,
+  previous?: Snapshot,
 ): Promise<Snapshot> {
   const graph = await resolveProjectGraph(root, fallbackRoots);
+  const reusable =
+    previous?.scopeKey === graph.key
+      ? new Map(previous.documents.map((doc) => [doc.name, doc]))
+      : undefined;
   const documents: Snapshot["documents"] = [];
   let bytes = 0;
   for (const [index, project] of graph.projects.entries()) {
-    const snapshot = await readSnapshot(project.root, project.definition.modelRoots, signal, true);
+    const snapshot = await readSnapshot(project.root, project.definition.modelRoots, signal, true, {
+      prefix: index === 0 ? "" : `.references/${project.id}/`,
+      previous: reusable,
+    });
     for (const document of snapshot.documents) {
       bytes += Buffer.byteLength(document.content, "utf8");
       if (documents.length >= 2000 || bytes > 32 * 1024 * 1024)
@@ -215,10 +223,7 @@ export async function readProjectSnapshot(
           "LIMIT_EXCEEDED",
           "The project and its references exceed the model file or byte limit.",
         );
-      documents.push({
-        ...document,
-        name: index === 0 ? document.name : `.references/${project.id}/${document.name}`,
-      });
+      documents.push(document);
     }
   }
   if (!documents.length && !allowEmpty)
@@ -227,6 +232,7 @@ export async function readProjectSnapshot(
       "No SysML or KerML files were found in the project or its references.",
     );
   const after = await resolveProjectGraph(root, fallbackRoots);
+  if (signal?.aborted) throw new AdapterError("CANCELLED", "The request was cancelled.");
   if (after.key !== graph.key)
     throw new AdapterError(
       "PROJECT_CHANGED",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { hash } from "node:crypto";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { AdapterError } from "./errors.js";
 
@@ -16,6 +17,15 @@ export interface Snapshot {
 }
 const maxFiles = 2000;
 const maxBytes = 32 * 1024 * 1024;
+const readWidth = 8;
+
+// Digests belong to immutable documents. No path, source buffer or snapshot is retained here.
+const digests = new WeakMap<ModelDocument, string>();
+
+interface ProjectSources {
+  prefix: string;
+  previous: ReadonlyMap<string, ModelDocument> | undefined;
+}
 
 export function relativeName(name: string): string {
   const normalized = name.replaceAll("\\", "/");
@@ -86,6 +96,7 @@ export async function readSnapshot(
   roots: string[],
   signal?: AbortSignal,
   allowEmpty = false,
+  sources?: ProjectSources,
 ): Promise<Snapshot> {
   try {
     const base = await realpath(project);
@@ -93,14 +104,73 @@ export async function readSnapshot(
     const docs = new Map<string, ModelDocument>();
     let bytes = 0,
       directories = 0;
-    async function visit(folder: string): Promise<void> {
+    function checkCancelled() {
       if (signal?.aborted) throw new AdapterError("CANCELLED", "The request was cancelled.");
+    }
+    async function checkedPath(file: string) {
+      const canonical = await realpath(file);
+      if (!inside(base, canonical))
+        throw new AdapterError("INVALID_PATH", "A model entry points outside the project.");
+      return canonical;
+    }
+    async function readDocument(file: string, name: string): Promise<ModelDocument> {
+      checkCancelled();
+      const canonical = await checkedPath(file);
+      const before = await lstat(file);
+      if (before.isSymbolicLink() || !before.isFile())
+        throw new AdapterError("PROJECT_CHANGED", "A model file changed during loading.");
+      bytes += before.size;
+      if (before.size > 2 * 1024 * 1024 || bytes > maxBytes)
+        throw new AdapterError(
+          "LIMIT_EXCEEDED",
+          "The project exceeds the model file or byte limit.",
+        );
+      checkCancelled();
+      const data = await readFile(file);
+      const after = await lstat(file);
+      if (
+        before.ino !== after.ino ||
+        before.size !== after.size ||
+        before.size !== data.length ||
+        before.mtimeMs !== after.mtimeMs ||
+        after.isSymbolicLink() ||
+        (await realpath(file)) !== canonical
+      )
+        throw new AdapterError("PROJECT_CHANGED", "A model file changed during loading.");
+      checkCancelled();
+      const digest = sources && hash("sha256", data);
+      const previous = sources?.previous?.get(name);
+      if (previous && digest && digests.get(previous) === digest) return previous;
+      const content = new TextDecoder("utf-8", { fatal: true }).decode(data);
+      const document: ModelDocument = {
+        name,
+        content,
+        language: /\.kerml$/i.test(name) ? "kerml" : "sysml",
+      };
+      if (digest) digests.set(Object.freeze(document), digest);
+      return document;
+    }
+    async function visit(folder: string): Promise<void> {
+      checkCancelled();
       if (++directories > 4000)
         throw new AdapterError(
           "LIMIT_EXCEEDED",
           "The model source tree exceeds the directory limit.",
         );
+      const batch: { file: string; name: string }[] = [];
+      async function flush() {
+        if (!batch.length) return;
+        const results = await Promise.allSettled(
+          batch.map(({ file, name }) => readDocument(file, name)),
+        );
+        for (const result of results) {
+          if (result.status === "rejected") throw result.reason;
+          docs.set(result.value.name, result.value);
+        }
+        batch.length = 0;
+      }
       for (const entry of await readdir(folder, { withFileTypes: true })) {
+        checkCancelled();
         if (entry.name.startsWith(".") || entry.name === "node_modules") continue;
         const file = join(folder, entry.name);
         if (entry.isSymbolicLink())
@@ -108,40 +178,28 @@ export async function readSnapshot(
             "INVALID_PATH",
             "Symbolic links and junctions inside model folders are not supported.",
           );
-        const canonical = await realpath(file);
-        if (!inside(base, canonical))
-          throw new AdapterError("INVALID_PATH", "A model entry points outside the project.");
-        if (entry.isDirectory()) {
-          await visit(file);
+        if (!/\.(sysml|kerml)$/i.test(entry.name) || !entry.isFile()) {
+          await checkedPath(file);
+          if (entry.isDirectory()) {
+            await flush();
+            await visit(file);
+          }
           continue;
         }
-        if (!/\.(sysml|kerml)$/i.test(entry.name) || !entry.isFile()) continue;
-        const name = relative(base, file).split(sep).join("/");
+        const name = (sources?.prefix ?? "") + relative(base, file).split(sep).join("/");
         if (docs.has(name)) continue;
-        const before = await lstat(file);
-        if (before.isSymbolicLink())
-          throw new AdapterError("PROJECT_CHANGED", "A model file changed during loading.");
-        bytes += before.size;
-        if (before.size > 2 * 1024 * 1024 || bytes > maxBytes || docs.size >= maxFiles)
+        if (docs.size + batch.length >= maxFiles)
           throw new AdapterError(
             "LIMIT_EXCEEDED",
             "The project exceeds the model file or byte limit.",
           );
-        const data = await readFile(file);
-        const after = await lstat(file);
-        if (
-          before.ino !== after.ino ||
-          before.size !== after.size ||
-          before.mtimeMs !== after.mtimeMs ||
-          after.isSymbolicLink() ||
-          (await realpath(file)) !== canonical
-        )
-          throw new AdapterError("PROJECT_CHANGED", "A model file changed during loading.");
-        const content = new TextDecoder("utf-8", { fatal: true }).decode(data);
-        docs.set(name, { name, content, language: /\.kerml$/i.test(name) ? "kerml" : "sysml" });
+        batch.push({ file, name });
+        if (batch.length === readWidth) await flush();
       }
+      await flush();
     }
     for (const folder of folders) await visit(folder);
+    checkCancelled();
     if (!docs.size && !allowEmpty)
       throw new AdapterError(
         "EMPTY_PROJECT",
