@@ -640,9 +640,10 @@ export class Manager {
       stage = "configuration";
       session = new ProjectSession(config, createLanguageBackend(this.provider, config.engine));
       stage = "lsp-initialize";
+      const { fileWatching, relationGraph } = this.provider.languageService;
       for (const root of snapshot.roots) {
         const watcher = vscode.workspace.createFileSystemWatcher(
-          new vscode.RelativePattern(root, "**/*.{sysml,kerml}"),
+          new vscode.RelativePattern(root, fileWatching?.glob ?? "**/*.{sysml,kerml}"),
         );
         if (referenceDocuments) watcher.onDidChange((uri) => referenceDocuments.refresh(uri));
         watcher.onDidCreate((uri) => {
@@ -740,12 +741,16 @@ export class Manager {
           },
         },
       );
-      if (this.provider.languageService.relationGraph)
+      // Each project has its own client. A server-wide watcher would also report
+      // changes from sibling roots to this client.
+      const watching = watchers.length ? fileWatching?.experimentalClientCapabilities : undefined;
+      if (relationGraph || watching)
         client.registerFeature({
           fillClientCapabilities: (capabilities) => {
             capabilities.experimental = {
               ...capabilities.experimental,
-              ...this.provider.languageService.relationGraph?.experimentalClientCapabilities,
+              ...relationGraph?.experimentalClientCapabilities,
+              ...watching,
             };
           },
           initialize() {},

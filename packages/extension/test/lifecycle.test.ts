@@ -22,6 +22,7 @@ const host = vi.hoisted(() => {
     commands: new Map<string, () => unknown>(),
     clients: [] as {
       id: string;
+      capabilities: { experimental: Record<string, unknown> };
       options: { errorHandler: { closed(): unknown }; documentSelector: { scheme: string }[] };
       stop: ReturnType<typeof vi.fn>;
     }[],
@@ -57,7 +58,7 @@ vi.mock("vscode", () => {
     },
     RelativePattern: class {
       constructor(
-        _root: unknown,
+        public root: unknown,
         public pattern: string,
       ) {}
     },
@@ -85,8 +86,9 @@ vi.mock("vscode", () => {
       onDidChangeWorkspaceFolders: event("workspace"),
       onDidGrantWorkspaceTrust: event("trust"),
       onDidOpenTextDocument: event("document"),
-      createFileSystemWatcher: (pattern: { pattern: string }) => {
+      createFileSystemWatcher: (pattern: { root: unknown; pattern: string }) => {
         const watcher = {
+          root: pattern.root,
           pattern: pattern.pattern,
           dispose: vi.fn(),
           onDidCreate() {},
@@ -127,6 +129,7 @@ vi.mock("vscode-languageclient/node", () => ({
   CloseAction: { DoNotRestart: 1 },
   ErrorAction: { Shutdown: 1 },
   LanguageClient: class {
+    capabilities = { experimental: { existing: true } };
     stop = vi.fn(async () => {});
     constructor(
       public id: string,
@@ -140,7 +143,11 @@ vi.mock("vscode-languageclient/node", () => ({
       if (host.failClientConstruction) throw new Error("private client constructor detail");
       host.clients.push(this);
     }
-    registerFeature() {}
+    registerFeature(feature: {
+      fillClientCapabilities(capabilities: { experimental: Record<string, unknown> }): void;
+    }) {
+      feature.fillClientCapabilities(this.capabilities);
+    }
     async start() {
       await this.server();
     }
@@ -265,6 +272,21 @@ async function open() {
   return pending;
 }
 
+it("uses only project-local watchers without dropping other client capabilities", async () => {
+  await open();
+  expect(host.clients).toHaveLength(2);
+  for (const [index, client] of host.clients.entries()) {
+    expect(client.capabilities.experimental).toMatchObject({
+      existing: true,
+      openSysmlCrossDocumentLayout: true,
+      openSysmlWatchesFiles: true,
+    });
+    expect(client.options).toMatchObject({
+      synchronize: { fileEvents: [{ root: host.folders[index]!.uri.fsPath + "/model" }] },
+    });
+  }
+});
+
 it("restarts only the project whose effective language settings changed", async () => {
   const api = await open();
   host.configs.set("project-one", { requestTimeoutMs: 20000 });
@@ -383,6 +405,10 @@ it("uses one injected provider for language startup, library access and saved-pr
     await vi.advanceTimersByTimeAsync(0);
     await ready;
     expect(host.spawns).toHaveLength(2);
+    expect(host.clients.map((client) => client.capabilities.experimental)).toEqual([
+      { existing: true },
+      { existing: true },
+    ]);
     expect(host.spawns.every((call) => call.args.join(" ") === "--fixture-language-server")).toBe(
       true,
     );

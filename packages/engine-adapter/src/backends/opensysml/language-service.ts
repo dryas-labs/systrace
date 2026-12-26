@@ -19,6 +19,10 @@ export const OPEN_SYSML_LANGUAGE_SERVICE: LanguageServiceBackend = {
     environment: engineEnvironment,
   },
   outlinePresentation,
+  fileWatching: {
+    glob: "**/{*.sysml,*.kerml,*.kpar,.project.json}",
+    experimentalClientCapabilities: { openSysmlWatchesFiles: true },
+  },
   relationGraph: OPEN_SYSML_RELATION_GRAPH,
   standardLibrary: {
     scheme: "sysml-stdlib",

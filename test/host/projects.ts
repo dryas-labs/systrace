@@ -172,6 +172,22 @@ export async function run(): Promise<void> {
   await vscode.commands.executeCommand("systrace.projects.focus");
 
   const bUri = vscode.Uri.joinPath(b.uri, "system.sysml");
+  const bDoc = await vscode.workspace.openTextDocument(bUri);
+  const targets = async (name: string) => {
+    const start = bDoc.getText().indexOf(`: ${name}`);
+    assert(start >= 0);
+    const found = await vscode.commands.executeCommand<(vscode.Location | vscode.LocationLink)[]>(
+      "vscode.executeDefinitionProvider",
+      bUri,
+      bDoc.positionAt(start + 3),
+    );
+    return (found ?? []).map((loc) => ("uri" in loc ? loc.uri : loc.targetUri).toString());
+  };
+  // A save in A must not replace B's Components package or leak A's declarations.
+  assert.deepEqual(await targets("Motor"), [
+    vscode.Uri.joinPath(b.uri, "library/definitions.sysml").toString(),
+  ]);
+  assert.deepEqual(await targets("Battery"), []);
   await eventually(
     async () => vscode.languages.getDiagnostics(bUri),
     (diagnostics) =>
@@ -218,9 +234,25 @@ export async function run(): Promise<void> {
       Buffer.from(source),
     );
   }
-  // The current native outline reports an escaped label for an embedded apostrophe.
-  // Do not silently interpret that label as the requested model name.
-  await assert.rejects(() => tree.prepareNamespace(c, "O'Brien"), { code: "QUERY_UNAVAILABLE" });
+  // Check the engine's actual round trip: older outlines retain the escape in the name.
+  const apostrophe = "package 'O\\'Brien' {\n\n}\n";
+  const probe = vscode.Uri.joinPath(third, "architecture", "apostrophe.sysml");
+  await vscode.workspace.fs.writeFile(probe, Buffer.from(apostrophe));
+  await vscode.workspace.openTextDocument(probe);
+  const symbols = await eventually(
+    () =>
+      vscode.commands.executeCommand<vscode.DocumentSymbol[]>(
+        "vscode.executeDocumentSymbolProvider",
+        probe,
+      ),
+    (items) => items?.length === 1,
+  );
+  if (symbols[0]!.name === "O'Brien") {
+    assert.equal(await tree.prepareNamespace(c, "O'Brien"), apostrophe);
+  } else {
+    assert.equal(symbols[0]!.name, "O\\'Brien");
+    await assert.rejects(() => tree.prepareNamespace(c, "O'Brien"), { code: "QUERY_UNAVAILABLE" });
+  }
   const sourceFolders = await children(c);
   assert.deepEqual(
     sourceFolders.map((node) => node.label),

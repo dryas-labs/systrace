@@ -108,6 +108,11 @@ export interface LanguageServiceBackend {
     environment(): NodeJS.ProcessEnv;
   };
   readonly standardLibrary: LibraryDocumentProtocol;
+  /** Used only by clients that already monitor the project's model roots. */
+  readonly fileWatching?: {
+    readonly glob: string;
+    readonly experimentalClientCapabilities: Record<string, unknown>;
+  };
   readonly outlinePresentation?: (detail: string) => OutlinePresentation | undefined;
   readonly relationGraph?: import("./relation-graph.js").RelationGraphProtocol;
 }
