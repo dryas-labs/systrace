@@ -13,7 +13,7 @@ await cp(resolve(root, "test/fixtures/hello-system/model"), resolve(project, "mo
 });
 const session = new ProjectSession({
   projectRoot: project,
-  engine: { executable: config.engine.apiPath },
+  engine: { executable: config.engine.apiPath, expectedVersion: config.engine.expectedVersion },
 });
 try {
   const good = await session.validate();

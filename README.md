@@ -116,6 +116,12 @@ the Settings UI; JSON settings files require normal JSON quoting and escaping.
 | `npm run watch`                 | Rebuild development code as it changes                                          |
 | `npm run package:vsix`          | Build and package the development VSIX                                          |
 
+To compare a candidate language engine, set `DRYAS_LSP_PATH`, `DRYAS_API_PATH` and
+`DRYAS_EXPECTED_ENGINE_VERSION` for the test process. Use the exact version reported
+by both binaries. Run `npm run test:engine`, `npm run test:relations` and the source
+host tests with each of `--projects`, `--references` and `--diagnostics` separately.
+These overrides leave the bundled version and your editor settings unchanged.
+
 Add `--vsix` to host tests to install the packaged extension into an isolated profile
 and test its bundled code, for example `npm run test:host -- --cursor --vsix`.
 

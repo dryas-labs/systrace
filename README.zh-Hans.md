@@ -94,6 +94,11 @@ LSP 可处理未保存内容；保存工程校验使用磁盘上的快照。诊�
 | `npm run watch`                 | 持续构建开发代码                                     |
 | `npm run package:vsix`          | 构建并生成开发版 VSIX                                |
 
+比较候选语言引擎时，仅为测试进程设置 `DRYAS_LSP_PATH`、`DRYAS_API_PATH` 和
+`DRYAS_EXPECTED_ENGINE_VERSION`。版本号应与两个程序报告的版本完全一致。
+运行 `npm run test:engine`、`npm run test:relations`，并分别以 `--projects`、
+`--references` 和 `--diagnostics` 运行源码宿主测试。这些设置不会改变内置版本或编辑器配置。
+
 宿主测试加 `--vsix` 时，会先把已打包的 VSIX 安装到隔离配置，再测试包内代码。
 例如 `npm run test:host -- --cursor --vsix`。
 

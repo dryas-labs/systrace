@@ -97,6 +97,7 @@ const env = {
 // engine variables. Source-host checks may use the ignored development config.
 delete env.DRYAS_LSP_PATH;
 delete env.DRYAS_API_PATH;
+delete env.DRYAS_EXPECTED_ENGINE_VERSION;
 await mkdir(resolve(workspace, "profile/User"), { recursive: true });
 await writeFile(
   resolve(workspace, "profile/User/settings.json"),
@@ -106,6 +107,7 @@ await writeFile(
       : {
           "dryas.lspPath": config.engine.lspPath,
           "dryas.apiPath": config.engine.apiPath,
+          "dryas.expectedEngineVersion": config.engine.expectedVersion,
         },
   ),
 );

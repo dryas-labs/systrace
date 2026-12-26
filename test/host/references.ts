@@ -99,6 +99,7 @@ export async function run(): Promise<void> {
   const session = new ProjectSession({
     projectRoot: a.uri.fsPath,
     engine: {
+      expectedVersion: settings.get<string>("expectedEngineVersion")!,
       executable: engineExecutable(
         "sysml-grpc",
         extension.extensionPath,

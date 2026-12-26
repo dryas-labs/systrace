@@ -14,7 +14,7 @@ export async function querySmoke() {
   });
   const session = new ProjectSession({
     projectRoot: project,
-    engine: { executable: config.engine.apiPath },
+    engine: { executable: config.engine.apiPath, expectedVersion: config.engine.expectedVersion },
   });
   const call = (name, args) =>
     ({

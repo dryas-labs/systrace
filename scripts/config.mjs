@@ -25,6 +25,9 @@ export async function loadConfig() {
       ...local.engine,
       ...(process.env.DRYAS_LSP_PATH ? { lspPath: process.env.DRYAS_LSP_PATH } : {}),
       ...(process.env.DRYAS_API_PATH ? { apiPath: process.env.DRYAS_API_PATH } : {}),
+      ...(process.env.DRYAS_EXPECTED_ENGINE_VERSION
+        ? { expectedVersion: process.env.DRYAS_EXPECTED_ENGINE_VERSION }
+        : {}),
     },
     editors: {
       ...defaults.editors,
