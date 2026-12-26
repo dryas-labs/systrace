@@ -30,11 +30,21 @@ export interface RelationNode {
   parent: string | null;
   origin: GraphOrigin | null;
 }
+/** A pin on an endpoint node. Its id is local to that rendering. */
+export interface RelationPort {
+  id: string;
+  name: string;
+  elementId?: string | undefined;
+  direction?: string | undefined;
+  type?: string | undefined;
+}
 export interface RelationEdge {
   id: string;
   kind: string;
   source: string;
   target: string;
+  sourcePort?: RelationPort | undefined;
+  targetPort?: RelationPort | undefined;
   label: string;
   directed: boolean;
   element: string | null;

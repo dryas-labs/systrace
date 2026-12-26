@@ -21,6 +21,13 @@ const origin = z.object({
   selectionRange: range.optional(),
   digest: z.string().optional(),
 });
+const port = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  elementId: z.string().optional(),
+  direction: z.string().optional(),
+  type: z.string().optional(),
+});
 const node = z.object({
   id: z.string().min(1),
   name: z.string(),
@@ -28,11 +35,14 @@ const node = z.object({
   type: z.string().default(""),
   fqn: z.string().optional(),
   parent: z.string().optional(),
+  ports: z.array(port).default([]),
   origin: origin.optional(),
 });
 const edge = z.object({
   from: z.string(),
   to: z.string(),
+  fromPort: z.string().optional(),
+  toPort: z.string().optional(),
   kind: z.string(),
   label: z.string().default(""),
   fqn: z.string().optional(),
@@ -151,6 +161,67 @@ function renderingIdentity(fqn: string): string {
   );
 }
 
+// The renderer may omit the label of a named connection. Preserve quoted segments
+// in its native FQN so that 'control::signal' remains a single name.
+function connectionName(fqn: string): string {
+  const segment = /(?:^|::)('(?:\\.|[^'\\])*'|[^:']+)$/u.exec(fqn)?.[1];
+  return segment ? renderingIdentity(segment) : "";
+}
+
+function relationEdges(view: NativeRendering): RelationGraph["edges"] {
+  const ports = new Map(view.nodes.map((n) => [n.id, new Map(n.ports.map((p) => [p.id, p]))]));
+  if (view.nodes.some((n) => ports.get(n.id)?.size !== n.ports.length))
+    throw new AdapterError(
+      "ENGINE_PROTOCOL_ERROR",
+      "The language engine returned duplicate pin identities.",
+    );
+  const edges: RelationGraph["edges"] = [];
+  for (const e of view.edges) {
+    const sourcePort = e.fromPort ? ports.get(e.from)?.get(e.fromPort) : undefined;
+    const targetPort = e.toPort ? ports.get(e.to)?.get(e.toPort) : undefined;
+    if ((e.fromPort && !sourcePort) || (e.toPort && !targetPort))
+      throw new AdapterError(
+        "ENGINE_PROTOCOL_ERROR",
+        "The language engine returned an unknown endpoint pin.",
+      );
+    const endpoints = {
+      source: e.from,
+      target: e.to,
+      element: e.fqn || null,
+      evidence: {
+        kind: e.origin ? ("declaration" as const) : ("rendering" as const),
+        origin: e.origin ?? null,
+      },
+    };
+    // Older renderings supply these two relations separately. A combined edge
+    // represents both with one declaration, and only its flow joins the pins.
+    const combined = e.kind === "succession flow";
+    if (combined)
+      edges.push({
+        ...endpoints,
+        id: "relation-" + edges.length,
+        kind: "succession",
+        label: "",
+        directed: true,
+      });
+    const kind = combined ? "flow" : e.kind;
+    let label = combined ? e.label.replace(/^«succession flow»\s*/u, "") : e.label;
+    if (!label && kind === "flow")
+      label = [sourcePort?.name, targetPort?.name].filter(Boolean).join(" to ");
+    if (!label && kind === "connection" && e.fqn) label = connectionName(e.fqn);
+    edges.push({
+      ...endpoints,
+      id: "relation-" + edges.length,
+      kind,
+      label,
+      directed: !["connection", "binding"].includes(kind),
+      sourcePort,
+      targetPort,
+    });
+  }
+  return edges;
+}
+
 /** Combines existing native renderings. Does not parse text or invent semantic relationships. */
 export const OPEN_SYSML_RELATION_GRAPH: RelationGraphProtocol = {
   experimentalClientCapabilities: { openSysmlCrossDocumentLayout: true },
@@ -188,7 +259,11 @@ export const OPEN_SYSML_RELATION_GRAPH: RelationGraphProtocol = {
         "STALE_MODEL",
         "The document changed while its relations were being collected. Refresh the graph.",
       );
-    if (view.nodes.length > 500 || view.edges.length > 2000)
+    const edgeCount =
+      view.edges.length +
+      view.edges.filter((e) => e.kind === "succession flow").length +
+      view.nodes.filter((n) => n.parent).length;
+    if (view.nodes.length > 500 || edgeCount > 2000)
       throw new AdapterError(
         "LIMIT_EXCEEDED",
         "This rendering scope exceeds 500 nodes or 2000 edges. Select a smaller containing element.",
@@ -221,16 +296,7 @@ export const OPEN_SYSML_RELATION_GRAPH: RelationGraphProtocol = {
         parent: n.parent || null,
         origin: n.origin ?? null,
       })),
-      edges: view.edges.map((e, i) => ({
-        id: `relation-${i}`,
-        kind: e.kind,
-        source: e.from,
-        target: e.to,
-        label: e.label,
-        directed: !["connection", "binding"].includes(e.kind),
-        element: e.fqn || null,
-        evidence: { kind: e.origin ? "declaration" : "rendering", origin: e.origin ?? null },
-      })),
+      edges: relationEdges(view),
       coverage: {
         complete: false,
         notices: [

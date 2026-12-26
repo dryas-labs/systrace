@@ -76,6 +76,24 @@ try {
     );
     assert(graph.nodes.some((n) => n.id === graph.center && n.name.includes(name)));
     assert.equal(graph.coverage.complete, false);
+    if (kind === "connection") {
+      const label = name === "LampContext" ? "command" : "link";
+      assert(graph.edges.some((e) => e.kind === kind && e.label === label));
+    }
+    if (name === "Transfer") {
+      const flow = graph.edges.find((e) => e.kind === "flow");
+      const succession = graph.edges.find((e) => e.kind === "succession");
+      assert(flow && succession);
+      assert.notEqual(flow.id, succession.id);
+      assert.equal(flow.element, "RelationExamples::Transfer::delivered");
+      assert.equal(flow.element, succession.element);
+      assert.equal(flow.label, "value to value");
+      assert.deepEqual(flow.evidence.origin, succession.evidence.origin);
+      assert.equal(graph.nodes.find((n) => n.id === flow.source)?.name, "produce");
+      assert.equal(graph.nodes.find((n) => n.id === flow.target)?.name, "consume");
+      assert.equal(flow.source, succession.source);
+      assert.equal(flow.target, succession.target);
+    }
     evidence.push({ name, graph });
   }
   const graph = await protocol.load({ request }, await target("lamp"));
