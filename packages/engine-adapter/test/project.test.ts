@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { mkdtemp, mkdir, writeFile, rm, rename, symlink } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProjectSession } from "../src/project.js";
 import { readSnapshot, relativeName } from "../src/snapshot.js";
-import { EngineConnection } from "../src/engine.js";
+import { EngineConnection, engineEnvironment } from "../src/engine.js";
 
 const fixture = fileURLToPath(new URL("./mock-engine.mjs", import.meta.url));
 const folders: string[] = [];
@@ -37,6 +37,26 @@ afterEach(async () => {
 });
 
 describe("saved-project validation", () => {
+  it.each([
+    [undefined, "1GiB"],
+    ["768MiB", "768MiB"],
+    ["off", "off"],
+  ])(
+    "applies the saved-project memory budget only to the child (input %s)",
+    async (value, expected) => {
+      vi.stubEnv("GOMEMLIMIT", value);
+      const engine = new EngineConnection({ executable: process.execPath, args: [fixture] });
+      try {
+        await expect(engine.request("TestMemoryLimit", {})).resolves.toBe(expected);
+        expect(engineEnvironment().GOMEMLIMIT).toBe(value);
+        expect(process.env.GOMEMLIMIT).toBe(value);
+      } finally {
+        engine.close();
+        vi.unstubAllEnvs();
+      }
+    },
+  );
+
   it("preserves native severity while exposing normalized counts", async () => {
     const { session } = await project("upper-severity");
     const result = await session.validate();

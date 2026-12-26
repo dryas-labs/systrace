@@ -65,13 +65,17 @@ export class EngineConnection {
 
   private async connect(signal?: AbortSignal): Promise<ServerInfo> {
     this.epoch += 1;
+    // Budget the saved-project worker independently of the editor's language server.
+    // The Go runtime can exceed this target when the model's live data requires it.
+    const env = engineEnvironment();
+    if (process.env.GOMEMLIMIT === undefined) env.GOMEMLIMIT = "1GiB";
     this.child = spawn(
       this.options.executable,
       this.options.args ?? ["-transport", "stdio", "-log-level", "error"],
       {
         shell: false,
         windowsHide: true,
-        env: engineEnvironment(),
+        env,
         stdio: ["pipe", "pipe", "pipe"],
       },
     );

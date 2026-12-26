@@ -17,6 +17,7 @@ connection.onRequest("GetServerInfo", () => ({
     mode === "missing-capability" ? [] : ["parse_sources", "strict_conformance", "inline_language"],
 }));
 connection.onRequest("Ping", () => ({ processId: process.pid }));
+connection.onRequest("TestMemoryLimit", () => process.env.GOMEMLIMIT ?? null);
 connection.onRequest("ParseSources", async (request) => {
   if (mode === "timeout") return new Promise(() => {});
   if (mode === "crash") {
