@@ -74,6 +74,14 @@ Every read checks the current model roots, transitive references and file bytes.
 The reader reuses immutable decoded documents only when their names, scope and
 content match. A change invalidates the project's diagnostic and query cursors.
 
+Repeated `find_element` calls can reuse up to eight complete search results per
+session, including searches with no matches. The filters and project scope must
+match. The session checks the saved files and engine capabilities again, and each
+request can choose a new page size and receive its own cursor. Each cached search
+holds at most 128 items and 128 KiB of serialized filters and items. Partial,
+failed and cancelled searches are excluded. A new project revision, including
+an undo, or a backend restart invalidates these results.
+
 Within the same project scope and connection generation, returning to the immediately
 preceding saved input can reuse its validation report. This still creates a new
 revision. A subsequent query obtains a fresh native handle before using that model.

@@ -168,10 +168,10 @@ export async function querySmoke() {
     const browse = await call("library_lookup", { namespace: "ScalarValues", name: "Integer" });
     assert(has(browse, "ScalarValues::Integer"));
     await assert.rejects(() => call("describe_element", { qualifiedName: "Definitions::Missing" }));
-    assert(
-      has(await call("find_element", { name: "Battery" }), "Definitions::Battery"),
-      "Rejected query must not destroy the transport.",
-    );
+    const original = await call("find_element", { name: "Battery" });
+    assert(has(original, "Definitions::Battery"), "Rejected query must not destroy the transport.");
+    assert.equal((await call("find_element", { name: "BatteryRenamed" })).total, 0);
+    assert.deepEqual(await call("find_element", { name: "Battery" }), original);
     const file = resolve(project, "model/definitions.sysml");
     await writeFile(
       file,
@@ -182,6 +182,7 @@ export async function querySmoke() {
     });
     const renamed = await call("find_element", { name: "BatteryRenamed" });
     assert(has(renamed, "Definitions::BatteryRenamed"));
+    assert.equal((await call("find_element", { name: "Battery" })).total, 0);
     assert(renamed.content.projectRevision > validation.content.projectRevision);
     assert.equal(renamed.validation.status, "errors", "Queries must retain model-error context.");
     await writeFile(

@@ -334,6 +334,120 @@ describe("replaceable language backend (non-semantic contract tests)", () => {
     expect(second.items).toEqual([element("ProjectTwo")]);
   });
 
+  it("reuses complete searches across page sizes with independent cursors and caller-owned results", async () => {
+    const { session, backend } = await project();
+    const original = backend.findElement.bind(backend);
+    const supplied = [element("ProjectOne"), element("ProjectTwo")];
+    backend.findElement = async (model, input) => ({
+      ...(await original(model, input)),
+      items: supplied,
+    });
+    const first = await session.findElement({ name: "Project", limit: 1 });
+    supplied[1]!.kind = "changed by backend";
+    first.items.length = 0;
+    first.limitations.push("mutated");
+    const second = await session.findElement({ name: "Project", limit: 1 });
+    expect(second.nextCursor).toBeTruthy();
+    expect(second.nextCursor).not.toBe(first.nextCursor);
+    expect(second.limitations).toEqual([]);
+    expect(second.items).toEqual([element("ProjectOne")]);
+    const item = second.items[0]!;
+    if ("kind" in item) item.kind = "mutated";
+    const all = await session.findElement({ name: "Project", limit: 2 });
+    expect(all.items).toEqual([element("ProjectOne"), element("ProjectTwo")]);
+    expect(all.nextCursor).toBeNull();
+    for (const cursor of [first.nextCursor!, second.nextCursor!]) {
+      expect((await session.findElement({ cursor })).items).toEqual([element("ProjectTwo")]);
+    }
+    expect(backend.calls).toHaveLength(1);
+  });
+
+  it("isolates empty search results by filters and still checks capabilities and cancellation", async () => {
+    const { session, backend } = await project();
+    const input = { name: "NoMatches", scope: ["A"], metadata: { type: "Tag", values: { n: 1 } } };
+    expect((await session.findElement(input)).total).toBe(0);
+    await session.findElement({ ...input, scope: ["B"] });
+    await session.findElement({ ...input, metadata: { type: "Tag", values: { n: "1" } } });
+    await session.findElement({ ...input, specializes: "Base" });
+    await session.findElement({ ...input, kind: "PartDefinition" });
+    expect((await session.findElement(input)).total).toBe(0);
+    expect(backend.calls).toHaveLength(5);
+    await expect(session.findElement(input, AbortSignal.abort())).rejects.toMatchObject({
+      code: "CANCELLED",
+    });
+    backend.capabilities = ["validate"];
+    await expect(session.findElement(input)).rejects.toMatchObject({
+      code: "UNSUPPORTED_CAPABILITY",
+    });
+  });
+
+  it("discards searches on edits, undo, scope changes and backend reconnect", async () => {
+    const { root, session, backend } = await project();
+    const file = join(root, "model/main.sysml");
+    await session.findElement();
+    await writeFile(file, "package Fixture { part def Revised; }");
+    await session.findElement();
+    await writeFile(file, "package Fixture { part def Example; }");
+    await session.validate();
+    await session.findElement();
+    await mkdir(join(root, ".systrace"));
+    await writeFile(
+      join(root, ".systrace/project.json"),
+      JSON.stringify({ version: 1, modelRoots: ["model"] }),
+    );
+    await session.findElement();
+    backend.simulateReconnect();
+    await session.findElement();
+    await session.findElement();
+    expect(backend.calls).toHaveLength(5);
+    expect(new Set(backend.calls.map(({ model }) => model)).size).toBe(5);
+  });
+
+  it("does not publish failed searches or answers cancelled during the final generation check", async () => {
+    const { session, backend } = await project();
+    const controller = new AbortController();
+    const start = backend.start.bind(backend);
+    backend.start = async () => {
+      if (backend.calls.length === 2) controller.abort();
+      return start();
+    };
+    const find = backend.findElement.bind(backend);
+    backend.findElement = async (model, input) => {
+      const answer = await find(model, input);
+      if (backend.calls.length === 1) throw new AdapterError("QUERY_UNAVAILABLE", "Rejected.");
+      return answer;
+    };
+    await expect(session.findElement()).rejects.toMatchObject({ code: "QUERY_UNAVAILABLE" });
+    await expect(session.findElement({}, controller.signal)).rejects.toMatchObject({
+      code: "CANCELLED",
+    });
+    expect((await session.findElement()).total).toBe(2);
+    expect(backend.calls).toHaveLength(3);
+  });
+
+  it("bounds retained searches and excludes partial and oversized answers", async () => {
+    const { session, backend } = await project();
+    const find = backend.findElement.bind(backend);
+    backend.findElement = async (model, input) => {
+      const answer = await find(model, input);
+      if (input.name === "Large") answer.items[0]!.documentation = "例".repeat(50000);
+      if (input.name === "Partial") answer.limitations.push("Programmed limitation");
+      if (input.name === "Many")
+        answer.items = Array.from({ length: 129 }, (_, i) => element(String(i)));
+      return answer;
+    };
+    for (let i = 0; i < 9; i++) await session.findElement({ name: String(i) });
+    await session.findElement({ name: "8" });
+    expect(backend.calls).toHaveLength(9);
+    await session.findElement({ name: "0" });
+    expect(backend.calls).toHaveLength(10);
+    for (const name of ["Large", "Partial", "Many"]) {
+      await session.findElement({ name, limit: 1 });
+      await session.findElement({ name, limit: 1 });
+    }
+    expect(backend.calls).toHaveLength(16);
+  });
+
   it("dispatches all three queries with opaque handles and preserves query limitations", async () => {
     const { session, backend } = await project();
     const find = {

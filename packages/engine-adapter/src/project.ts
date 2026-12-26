@@ -105,6 +105,10 @@ interface QueryPage {
   answer: QueryAnswer<QueryItem>;
 }
 
+const maxSearches = 8;
+const maxSearchItems = 128;
+const maxSearchBytes = 128 * 1024;
+
 function counts(diagnostics: Diagnostic[]): Counts {
   return {
     errors: diagnostics.filter((d) => d.severity === "error").length,
@@ -124,6 +128,8 @@ export class ProjectSession {
   private closed = false;
   private libraryCache: ModelHandle | undefined;
   private queryPages = new Map<string, QueryPage>();
+  // Only the current live project revision owns reusable searches. Undo retains none.
+  private readonly searches = new Map<string, QueryAnswer<QueryItem>>();
 
   constructor(
     private readonly options: ProjectOptions,
@@ -346,12 +352,34 @@ export class ProjectSession {
         : undefined;
     this.revision++;
     this.cursors.clear();
+    this.searches.clear();
     for (const [token, page] of this.queryPages) {
       if (page.kind !== "library_lookup" || page.generation !== next.generation)
         this.queryPages.delete(token);
     }
     this.cache = next;
     return next;
+  }
+
+  private rememberSearch(page: QueryPage): void {
+    const { filters, answer } = page;
+    if (
+      this.searches.has(filters) ||
+      answer.limitations.length ||
+      answer.items.length > maxSearchItems
+    )
+      return;
+    // Check one item at a time so a broad search never needs a second full serialization.
+    let bytes = Buffer.byteLength(filters);
+    if (bytes > maxSearchBytes) return;
+    for (const item of answer.items) {
+      bytes += Buffer.byteLength(JSON.stringify(item));
+      if (bytes > maxSearchBytes) return;
+    }
+    if (this.searches.size >= maxSearches) this.searches.delete(this.searches.keys().next().value!);
+    // A cursor and repeated searches can share this private copy of the backend answer.
+    page.answer = structuredClone(answer);
+    this.searches.set(filters, page.answer);
   }
 
   private query(
@@ -417,7 +445,8 @@ export class ProjectSession {
       }
       const answer: QueryAnswer<QueryItem> =
         kind === "find_element"
-          ? await this.engine.findElement(model, input as FindInput, signal)
+          ? (this.searches.get(fingerprint) ??
+            (await this.engine.findElement(model, input as FindInput, signal)))
           : kind === "describe_element"
             ? await this.engine.describeElement(model, input as DescribeInput, signal)
             : await this.engine.libraryLookup(model, input as LibraryInput, signal);
@@ -444,19 +473,15 @@ export class ProjectSession {
         );
     }
     if (signal.aborted) throw new AdapterError("CANCELLED", "The request was cancelled.");
-    let nextCursor: string | null = null;
-    if (page.offset + limit < page.answer.items.length) {
-      if (this.queryPages.size >= 32) this.queryPages.delete(this.queryPages.keys().next().value!);
-      nextCursor = randomUUID();
-      this.queryPages.set(nextCursor, { ...page, offset: page.offset + limit });
-    }
     const info = await this.engine.start(signal);
-    if (this.engine.generation !== page.generation)
+    if (signal.aborted) throw new AdapterError("CANCELLED", "The request was cancelled.");
+    if (this.closed || !this.engine.connected || this.engine.generation !== page.generation)
       throw new AdapterError(
         "STALE_CURSOR",
         "The engine restarted while the query result was being read.",
       );
     const diagnostics = !library && this.cache ? this.cache.totals : null;
+    const nextCursor = page.offset + limit < page.answer.items.length ? randomUUID() : null;
     const result: ModelQueryResult = {
       status: page.answer.limitations.length ? "partial" : "answered",
       source: library ? "bundled-library" : "project",
@@ -475,6 +500,11 @@ export class ProjectSession {
         "LIMIT_EXCEEDED",
         "The query response exceeds 2 MiB; use a narrower scope or smaller page.",
       );
+    if (!cursor && kind === "find_element") this.rememberSearch(page);
+    if (nextCursor) {
+      if (this.queryPages.size >= 32) this.queryPages.delete(this.queryPages.keys().next().value!);
+      this.queryPages.set(nextCursor, { ...page, offset: page.offset + limit });
+    }
     return result;
   }
 
@@ -485,6 +515,7 @@ export class ProjectSession {
     this.undo = undefined;
     this.libraryCache = undefined;
     this.queryPages.clear();
+    this.searches.clear();
     this.engine.close();
   }
 }
