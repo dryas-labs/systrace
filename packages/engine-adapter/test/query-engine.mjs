@@ -33,6 +33,17 @@ function loaded(request) {
 }
 function rows(request) {
   const documents = loaded(request);
+  if (mode === "metadata-names" || mode === "metadata-unsafe") {
+    const names =
+      mode === "metadata-names"
+        ? ["P::Data Plug::~Data Plug", "P::~Named", "P::System"]
+        : ["P::~Plug) meta P::Tag"];
+    return names.map((id) => ({
+      id,
+      type: id.includes("Data Plug") ? "ConjugatedPortDefinition" : "PartDefinition",
+      properties: { qualifiedName: id },
+    }));
+  }
   const name = documents.some((doc) => doc.content.includes("Revised")) ? "Revised" : "First";
   return [name, "Second", "Third"].map((name) => ({
     id: `P::${name}`,
@@ -67,9 +78,22 @@ rpc.onRequest("DryasDescribeProvenance", (request) => {
 });
 rpc.onRequest("GetSymbol", (request) => {
   loaded(request);
+  if (request.symbolId === "P::Tag")
+    return { symbol: { id: "P::Tag", name: "Tag", kind: "metadataDef" } };
   return {
     symbol: { id: request.symbolId, name: request.symbolId.split("::").at(-1), kind: "partDef" },
   };
+});
+rpc.onRequest("Evaluate", (request) => {
+  loaded(request);
+  switch (request.expression) {
+    case "('P'::'Data Plug'::'~Data Plug' meta P::Tag)":
+    case "('P'::'~Named' meta P::Tag)":
+    case "(P::System meta P::Tag)":
+      return { result: { sequence: { elements: [{ instanceId: "1" }] } } };
+    default:
+      return { error: "Unexpected metadata expression" };
+  }
 });
 rpc.onRequest("DryasDescribeInherited", (request) => {
   loaded(request);

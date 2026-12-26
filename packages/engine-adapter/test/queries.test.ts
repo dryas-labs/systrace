@@ -36,6 +36,21 @@ afterEach(async () => {
 });
 
 describe("model query sessions over a programmed transport", () => {
+  it("evaluates conjugated port names without dropping ordinary names beginning with a tilde", async () => {
+    const { session } = await project("metadata-names");
+    const found = await session.findElement({ metadata: { type: "P::Tag" } });
+    expect(found.items.map((item) => ("id" in item ? item.id : undefined)).sort()).toEqual([
+      "P::Data Plug::~Data Plug",
+      "P::System",
+      "P::~Named",
+    ]);
+  });
+  it("still refuses unsafe metadata operands containing a tilde", async () => {
+    const { session } = await project("metadata-unsafe");
+    await expect(session.findElement({ metadata: { type: "P::Tag" } })).rejects.toMatchObject({
+      code: "UNSUPPORTED_CAPABILITY",
+    });
+  });
   it("shares the validation snapshot and keeps query filtering separate from validation", async () => {
     const { session } = await project();
     const validation = await session.validate();

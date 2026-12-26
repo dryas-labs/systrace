@@ -93,10 +93,10 @@ function operand(name: string): string {
       name,
     )
   ) {
-    // The native API can return display names without source quotes. Escape
-    // simple display-name segments as unrestricted names; do not infer bindings.
+    // Native display names omit quotes, including the leading tilde of a
+    // conjugated port. Quote it as part of the name, never as an operator.
     const segments = name.split("::");
-    if (segments.every((part) => /^[\p{L}\p{N}_ -]+$/u.test(part) && part.trim().length > 0))
+    if (segments.every((part) => /^~?[\p{L}\p{N}_ -]+$/u.test(part) && part.trim().length > 0))
       return segments.map(member).join("::");
     throw new AdapterError(
       "UNSUPPORTED_CAPABILITY",
