@@ -8,6 +8,8 @@
 !media/systrace.svg
 !media/project-tree.css
 !media/project-tree.js
+!media/relation-graph.css
+!media/relation-graph.js
 !media/tree-icons/**
 !dist/extension.cjs
 !dist/lsp-diagnostics.cjs

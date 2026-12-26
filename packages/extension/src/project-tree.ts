@@ -361,7 +361,9 @@ export class ProjectTree implements vscode.Disposable {
           ? node.transitive
             ? "systraceTransitiveReference"
             : "systraceProjectReference"
-          : "systraceReadOnlyReference";
+          : node.nodeType === "element"
+            ? "systraceReadOnlyElement"
+            : "systraceReadOnlyReference";
     item.iconPath = projectIconPaths(
       this.extensionPath,
       projectIconName(node.nodeType, node.presentation, node.kind),

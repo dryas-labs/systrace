@@ -16,6 +16,7 @@ const actions: Record<string, string> = {
   addProjectReference: "dryas.addProjectReference",
   removeProjectReference: "dryas.removeProjectReference",
   openReferencedProject: "dryas.openReferencedProject",
+  showRelations: "dryas.showRelations",
 };
 
 /** Optional two-line presentation over the same project provider and commands. */
@@ -150,7 +151,10 @@ export class DetailedProjects implements vscode.WebviewViewProvider, vscode.Disp
             systracereferences: ["addProjectReference"],
             systraceProjectReference: ["removeProjectReference", "openReferencedProject"],
             systraceTransitiveReference: ["openReferencedProject"],
+            systraceelement: ["showRelations"],
           };
+          if (isContentNode(child) && child.nodeType === "element" && child.readOnly)
+            eligible.systraceReadOnlyElement = ["showRelations"];
           this.allowed.set(id, new Set(eligible[item.contextValue ?? ""] ?? []));
           const presentation = isContentNode(child) ? child.presentation : undefined;
           return {

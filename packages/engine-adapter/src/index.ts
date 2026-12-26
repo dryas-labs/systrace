@@ -68,4 +68,14 @@ export { verifyLanguageServiceVersion } from "./lsp-version.js";
 export { observeLspDiagnostics, type LspDiagnosticsOptions } from "./lsp-diagnostics.js";
 
 export { runDiagnosticsCommand } from "./diagnostics-command.js";
+export {
+  graphNeighborhood,
+  type RelationGraph,
+  type RelationNode,
+  type RelationEdge,
+  type GraphTarget,
+  type GraphOrigin,
+  type GraphTransport,
+  type RelationGraphProtocol,
+} from "./relation-graph.js";
 export { resolveDiagnosticsProject } from "./diagnostics-project.js";

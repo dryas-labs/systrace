@@ -3,9 +3,9 @@
 **English** | [简体中文](README.zh-Hans.md)
 
 SysML v2 editing for VS Code and Cursor, powered by a bundled language engine running in a separate process.
-This is an early development extension. View rendering and a built-in agent are not implemented.
+This is an early development extension with read-only element relation graphs. General view authoring and a built-in agent are not implemented.
 
-Version 0.1.26 uses language engine build `v0.9.2-dryas.6`. Selected completion details show
+Version 0.1.28 keeps language engine build `v0.9.2-dryas.6`. Selected completion details show
 the native declaration signature, visible reference, actual declaration origin,
 source filename and full documentation. Details load on selection and share the
 engine's documentation extraction with hover. Aliases retain their insertion
@@ -46,6 +46,36 @@ definition-source preview and may show only the beginning of a long doc body.
 SysML/KerML default to `editor.wordBasedSuggestions: "off"` so words from open
 library documents do not appear as fallback candidates. Native LSP completion
 remains enabled; explicit language-specific user settings take precedence.
+
+## Relation graphs
+
+Right-click a model element in **Systrace: Projects** and choose **Show Relations**.
+Both compact and detailed project trees use this command. A read-only graph opens beside the editor.
+The selected declaration is resolved by its source location through the existing language engine;
+the extension does not parse model text or invent a qualified name from the tree.
+
+The graph uses a containing structural, action or state rendering, as appropriate. It shows native
+connections, bindings, flows, successions and transitions when that rendering includes them.
+The dotted **contains** links are rendering hierarchy, not proof of declaration ownership or
+physical composition. Connections and bindings have no directional arrow; flows are dashed.
+Different semantic relationships sharing one source declaration remain separate.
+
+Select an edge to see its kind, label and source evidence. **Open evidence** or **Open source**
+returns to the editor. Right-click a graph node and choose **Explore from here** to change the
+center; **Back** returns to the previous center. Depth controls display one to three steps within
+the returned scope. Zoom controls and **Fit** affect presentation only.
+
+The scope and limitations remain available below the graph. Results are not an exhaustive
+neighborhood: type and inheritance links, execution references, allocations, requirements and
+verification relations are not comprehensively queried. Native notices explain omitted endpoints.
+Generated nodes without source locations cannot be used for source navigation. Unaddressable or
+omitted declarations produce an explicit message. A rendering exceeding 500 nodes or 2000 edges
+is refused; no silent truncation is performed.
+
+Graphs use the current editor language session, including unsaved content; referenced projects
+retain their saved-source behavior. Model changes or a language-service restart mark open graphs
+stale and disable navigation until **Refresh**. A late response cannot replace a newer request.
+This feature uses the existing language-engine build and does not require a new LSP protocol.
 
 ## Commands
 

@@ -2,7 +2,7 @@
   "name": "systrace",
   "displayName": "DRYAS Systrace",
   "description": "SysML v2 editing and agent tools backed by a language engine.",
-  "version": "0.1.26",
+  "version": "0.1.28",
   "publisher": "dryas-labs",
   "license": "Apache-2.0",
   "private": true,
@@ -180,6 +180,14 @@
       {
         "command": "dryas.detailed.openReferencedProject",
         "title": "DRYAS: Open Referenced Project"
+      },
+      {
+        "command": "dryas.showRelations",
+        "title": "DRYAS: Show Relations"
+      },
+      {
+        "command": "dryas.detailed.showRelations",
+        "title": "DRYAS: Show Relations"
       }
     ],
     "configuration": {
@@ -331,6 +339,11 @@
           "command": "dryas.openReferencedProject",
           "when": "view == systrace.projects && (viewItem == systraceProjectReference || viewItem == systraceTransitiveReference)",
           "group": "1_references"
+        },
+        {
+          "command": "dryas.showRelations",
+          "when": "view == systrace.projects && (viewItem == systraceelement || viewItem == systraceReadOnlyElement)",
+          "group": "2_tools"
         }
       ],
       "explorer/context": [
@@ -392,6 +405,10 @@
         {
           "command": "dryas.detailed.openReferencedProject",
           "when": "false"
+        },
+        {
+          "command": "dryas.detailed.showRelations",
+          "when": "false"
         }
       ],
       "webview/context": [
@@ -438,6 +455,11 @@
         {
           "command": "dryas.detailed.openReferencedProject",
           "when": "webviewId == systrace.projectsDetailed && (webviewSection == systraceProjectReference || webviewSection == systraceTransitiveReference)",
+          "group": "systrace"
+        },
+        {
+          "command": "dryas.detailed.showRelations",
+          "when": "webviewId == systrace.projectsDetailed && (webviewSection == systraceelement || webviewSection == systraceReadOnlyElement)",
           "group": "systrace"
         }
       ]

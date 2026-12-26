@@ -1,6 +1,6 @@
 {
   "name": "dryas-systrace",
-  "version": "0.1.26",
+  "version": "0.1.28",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -28,7 +28,8 @@
     "test:host": "node scripts/host-test.mjs",
     "package:vsix": "npm run build && node scripts/package.mjs",
     "check:content": "node scripts/check-content.mjs",
-    "check": "npm run check:content && npm run format:check && npm run lint && npm run typecheck && npm run build && npm test"
+    "check": "npm run check:content && npm run format:check && npm run lint && npm run typecheck && npm run build && npm test",
+    "test:relations": "node scripts/relation-smoke.mjs"
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",

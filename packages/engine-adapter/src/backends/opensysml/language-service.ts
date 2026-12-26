@@ -3,6 +3,7 @@ import type { LanguageServiceBackend } from "../../language-service.js";
 import { readLibraryCatalog } from "./library-catalog.js";
 import { engineEnvironment } from "./connection.js";
 import { outlinePresentation } from "./outline-presentation.js";
+import { OPEN_SYSML_RELATION_GRAPH } from "./relation-graph.js";
 
 /** OpenSysML-specific LSP switches and bundled-source extension. */
 export const OPEN_SYSML_LANGUAGE_SERVICE: LanguageServiceBackend = {
@@ -18,6 +19,7 @@ export const OPEN_SYSML_LANGUAGE_SERVICE: LanguageServiceBackend = {
     environment: engineEnvironment,
   },
   outlinePresentation,
+  relationGraph: OPEN_SYSML_RELATION_GRAPH,
   standardLibrary: {
     scheme: "sysml-stdlib",
     catalog: readLibraryCatalog,

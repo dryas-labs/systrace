@@ -27,12 +27,14 @@ import {
   createLanguageBackend,
   type LanguageEngineProvider,
   AdapterError,
+  containsPath,
   type ProjectOptions,
 } from "@dryas/engine-adapter";
 import { RefreshQueue, type RefreshReason } from "./refresh.js";
 import { StdlibDocuments } from "./stdlib.js";
 import { NamespaceDrafts } from "./namespace-drafts.js";
 import { ReferenceDocuments } from "./reference-documents.js";
+import { RelationGraphs, type GraphSession } from "./relation-graphs.js";
 import {
   checkExecutableSetting,
   sameConfig,
@@ -119,6 +121,7 @@ export class Manager {
   );
   private disposed = false;
   private readonly projectUi: Projects;
+  private readonly relationGraphs: RelationGraphs;
 
   constructor(
     private readonly context: vscode.ExtensionContext,
@@ -184,6 +187,11 @@ export class Manager {
       },
       () => this.refresh("configuration"),
     );
+    this.relationGraphs = new RelationGraphs(
+      context,
+      provider.languageService.relationGraph,
+      (folder) => this.graphSession(folder),
+    );
     if (typeof vscode.lm?.registerTool === "function")
       context.subscriptions.push(
         vscode.lm.registerTool("dryas_editor_diagnostics", {
@@ -236,6 +244,44 @@ export class Manager {
 
   getProjectTree(): Projects {
     return this.projectUi;
+  }
+  getRelationGraphStatus() {
+    return this.relationGraphs.status();
+  }
+
+  private graphSession(folder: vscode.WorkspaceFolder): GraphSession {
+    const running = this.runningProject(folder);
+    const library = this.libraries.get(folder.uri.toString());
+    return {
+      capabilities: running.client.initializeResult?.capabilities,
+      timeoutMs: running.config.engine.timeoutMs ?? 30000,
+      current: () =>
+        !running.stopping &&
+        !running.failed &&
+        this.projects.get(folder.uri.toString()) === running,
+      request: (method, params, token) =>
+        running.client.sendRequest<unknown>(method, params, token),
+      toNative: (uri) => {
+        const source = running.references?.toSource(uri) ?? uri;
+        return library?.uriConverters.code2Protocol(source) ?? source.toString();
+      },
+      toEditor: (value) => {
+        const uri = library?.uriConverters.protocol2Code(value) ?? vscode.Uri.parse(value);
+        if (uri.scheme === library?.scheme) return uri;
+        if (uri.scheme !== "file" || !/\.(sysml|kerml)$/iu.test(uri.path))
+          throw new AdapterError(
+            "INVALID_PATH",
+            "The graph source is not a supported model document.",
+          );
+        const roots = running.config.graph?.projects.flatMap((p) => p.roots) ?? [folder.uri.fsPath];
+        if (!roots.some((root) => containsPath(root, uri.fsPath)))
+          throw new AdapterError(
+            "INVALID_PATH",
+            "The graph source is outside this project's model scope.",
+          );
+        return running.references?.fromSource(uri) ?? uri;
+      },
+    };
   }
 
   observeEditorDiagnostics() {
@@ -694,6 +740,18 @@ export class Manager {
           },
         },
       );
+      if (this.provider.languageService.relationGraph)
+        client.registerFeature({
+          fillClientCapabilities: (capabilities) => {
+            capabilities.experimental = {
+              ...capabilities.experimental,
+              ...this.provider.languageService.relationGraph?.experimentalClientCapabilities,
+            };
+          },
+          initialize() {},
+          clear() {},
+          getState: () => ({ kind: "static" }),
+        });
       record = {
         client,
         drafts,
@@ -803,6 +861,7 @@ export class Manager {
     if (this.disposed || record.stopping || record.failed || this.projects.get(key) !== record)
       return;
     record.drafts.dispose();
+    this.relationGraphs.invalidate();
     record.failed = new AdapterError(
       code,
       code === "ENGINE_PROTOCOL_ERROR"
@@ -926,6 +985,7 @@ export class Manager {
     const running = this.projects.get(key);
     if (!running) return;
     this.projects.delete(key);
+    this.relationGraphs.invalidate();
     running.stopping = true;
     running.drafts.dispose();
     running.session.close();
@@ -947,6 +1007,7 @@ export class Manager {
   }
 
   async dispose(): Promise<void> {
+    this.relationGraphs.dispose();
     this.disposed = true;
     this.projectUi.dispose();
     await this.refreshQueue.dispose();
@@ -963,6 +1024,7 @@ export class Manager {
 export async function activate(context: vscode.ExtensionContext): Promise<{
   getLanguageServiceStatus: () => ServiceStatus[];
   getProjectTree: () => Projects;
+  getRelationGraphStatus: () => ReturnType<Manager["getRelationGraphStatus"]>;
   getEditorDiagnostics: () => ReturnType<typeof observeEditorDiagnostics>;
 }> {
   manager = new Manager(context);
@@ -971,6 +1033,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<{
   return {
     getLanguageServiceStatus: () => current.getStatus(),
     getProjectTree: () => current.getProjectTree(),
+    getRelationGraphStatus: () => current.getRelationGraphStatus(),
     getEditorDiagnostics: () => current.observeEditorDiagnostics(),
   };
 }

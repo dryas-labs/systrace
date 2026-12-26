@@ -5,7 +5,9 @@
 DRYAS Systrace 面向系统工程建模与工程数字主线。当前产品以 VS Code 扩展形式提供，
 同时适配 Cursor，通过 language engine（语言引擎）提供 SysML v2 编辑能力，并向 Agent 提供编辑器诊断观察和独立 LSP 诊断命令。
 
-当前开发版提供 LSP 编辑、当前窗口的诊断观察和独立 LSP 诊断命令。保存工程校验仍是独立的模型 API 操作。目前未实现 view 渲染和内置 Agent。
+当前开发版提供 LSP 编辑、只读元素关系图、当前窗口的诊断观察和独立 LSP 诊断命令。保存工程校验仍是独立的模型 API 操作。目前未实现通用视图编辑和内置 Agent。
+
+在 **Systrace: Projects** 中右键模型元素，选择 **Show Relations**。范围与操作见[关系图说明](packages/extension/README.zh-Hans.md#关系图)。使用固定版本的语言引擎运行 `npm run test:relations`，可执行原生关系图检查。
 
 ## 开始开发
 

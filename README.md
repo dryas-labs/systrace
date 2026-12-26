@@ -6,7 +6,9 @@ Systrace supports systems engineering modeling and the engineering digital threa
 The product is a VS Code extension, also tested in Cursor. It uses a language engine
 for SysML v2 editing, with editor observations and a standalone LSP diagnostics command for agents.
 
-This development version provides LSP editing, current-window diagnostic observations and independent LSP diagnostic runs. Saved-project validation remains a separate model-API operation. View rendering and a built-in agent are not implemented.
+This development version provides LSP editing, read-only element relation graphs, current-window diagnostic observations and independent LSP diagnostic runs. Saved-project validation remains a separate model-API operation. General view authoring and a built-in agent are not implemented.
+
+Right-click a model element in **Systrace: Projects** and choose **Show Relations**. See the [relation graph scope and controls](packages/extension/README.md#relation-graphs). Run `npm run test:relations` against the selected fixed language-engine binaries for native graph checks.
 
 ## Start developing
 

@@ -140,6 +140,7 @@ vi.mock("vscode-languageclient/node", () => ({
       if (host.failClientConstruction) throw new Error("private client constructor detail");
       host.clients.push(this);
     }
+    registerFeature() {}
     async start() {
       await this.server();
     }

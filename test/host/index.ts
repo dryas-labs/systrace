@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { checkStandardLibraryNavigation } from "./stdlib.js";
 import { checkDocumentationEditing } from "./documentation.js";
 import { checkCompletionDetails } from "./completion-details.js";
+import { checkRelations } from "./relations.js";
 
 async function eventually<T>(
   read: () => PromiseLike<T>,
@@ -227,6 +228,7 @@ export async function run(): Promise<void> {
   const checkLibraryAfterRestart = await checkStandardLibraryNavigation(folder);
   await checkDocumentationEditing(folder);
   await checkCompletionDetails(folder);
+  await checkRelations(folder);
   const beforeBurst = status()[0]!.generation;
   for (const timeout of [20000, 21000, 22000])
     await settings.update("requestTimeoutMs", timeout, vscode.ConfigurationTarget.Workspace);

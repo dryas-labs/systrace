@@ -109,4 +109,5 @@ export interface LanguageServiceBackend {
   };
   readonly standardLibrary: LibraryDocumentProtocol;
   readonly outlinePresentation?: (detail: string) => OutlinePresentation | undefined;
+  readonly relationGraph?: import("./relation-graph.js").RelationGraphProtocol;
 }
